@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { decorateModelEntry, sortModels } from './modelCatalog.mjs';
 
 // Charge .env (clés API) si présent — n'écrase jamais l'environnement existant.
 try {
@@ -39,15 +40,67 @@ const CFG_DIR = path.join(os.homedir(), '.config/claude-bridge');
 const TOKEN_FILE = process.env.TOKEN_FILE || path.join(CFG_DIR, 'token');
 const SESSIONS_FILE = process.env.SESSIONS_FILE || path.join(CFG_DIR, 'sessions.json');
 const WS_BASE = process.env.CLAUDE_WS_BASE || path.join(os.homedir(), 'Bureau/CLAUDE-WS');
-const CLAUDE_BIN = process.env.CLAUDE_BIN || 'claude';
+const OPT_BRIDGE_ROOT = process.env.OPT_BRIDGE_ROOT || '/opt/bridge';
+const CLAUDE_BIN = process.env.CLAUDE_BIN || `${OPT_BRIDGE_ROOT}/claude/bin/claude`;
 const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL || 'or-kimi-k3';
-const AVAILABLE_MODELS = (process.env.CLAUDE_MODELS || 'or-kimi-k3|Kimi K3,minimax-m3|MiniMax M3,gpt-oss-20b|GPT-OSS 20B,nemotron-30b|Nemotron 30B,minimax-m2.5|MiniMax M2.5,or-qwen-coder|Qwen Coder,or-kimi-k2.7-code|Kimi K2.7 Code,or-glm-5.2|GLM 5.2')
+const AVAILABLE_MODELS = (process.env.CLAUDE_MODELS || 'or-kimi-k3|Kimi K3,or-deepseek-v4-pro|DeepSeek V4 Pro,or-deepseek-v4-flash|DeepSeek V4 Flash,or-glm-5.2|GLM 5.2,or-glm-4.7-flash|GLM 4.7 Flash,or-kimi-k2.7-code|Kimi K2.7 Code,or-kimi-k2.6|Kimi K2.6,or-qwen-coder|Qwen Coder (free),minimax-m3|MiniMax M3,nemotron-30b|Nemotron 30B,gpt-oss-20b|GPT-OSS 20B')
   .split(',')
   .map((part) => {
     const [id, label] = part.split('|').map((s) => s.trim());
     return id ? { id, label: label || id } : null;
   })
   .filter(Boolean);
+
+async function fetchLitellmModelIds() {
+  try {
+    const base = CLAUDE_ENV.ANTHROPIC_BASE_URL || process.env.ANTHROPIC_BASE_URL || '';
+    const token = CLAUDE_ENV.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_AUTH_TOKEN || '';
+    if (!base) return [];
+    const r = await fetch(`${base.replace(/\/$/, '')}/v1/models`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!r.ok) return [];
+    const data = await r.json().catch(() => ({}));
+    return (data.data || []).map((m) => m.id).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function buildModelCatalog(orOk, creditsOk) {
+  return async () => {
+    const liveIds = await fetchLitellmModelIds();
+    const byId = new Map();
+    for (const m of AVAILABLE_MODELS) {
+      if (!String(m.id || '').startsWith('groq-')) byId.set(m.id, m);
+    }
+    for (const id of liveIds) {
+      if (!byId.has(id) && !String(id).startsWith('groq-')) {
+        byId.set(id, { id, label: id });
+      }
+    }
+    const models = sortModels(
+      [...byId.values()].map((m) => {
+        const decorated = decorateModelEntry(m);
+        const needsOr = String(decorated.id || '').startsWith('or-');
+        const available = !needsOr || (orOk && creditsOk);
+        let unavailableReason = null;
+        if (needsOr && !orOk) unavailableReason = 'Clé OpenRouter manquante';
+        else if (needsOr && orOk && !creditsOk) {
+          unavailableReason = 'Crédits OpenRouter insuffisants';
+        }
+        return {
+          ...decorated,
+          requiresOpenRouter: needsOr,
+          available,
+          unavailableReason,
+        };
+      }),
+    );
+    return models;
+  };
+}
 
 // Environnement NON-INTERACTIF : les commandes bash lancées par l'agent ne
 // doivent jamais bloquer sur un [Y/n] ou un pager. Couvre apt, pip, npm, git,
@@ -82,7 +135,11 @@ const CLAUDE_ENV = {
   ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN || 'sk-claude-bridge-local',
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
   ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
-  ANTHROPIC_SMALL_FAST_MODEL: process.env.ANTHROPIC_SMALL_FAST_MODEL || 'nemotron-30b',
+  ANTHROPIC_SMALL_FAST_MODEL: process.env.ANTHROPIC_SMALL_FAST_MODEL || 'or-kimi-k3',
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL || 'or-kimi-k3',
+  ANTHROPIC_DEFAULT_SONNET_MODEL: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL || 'or-kimi-k3',
+  ANTHROPIC_DEFAULT_OPUS_MODEL: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL || 'or-kimi-k3',
+  CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: process.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY || '1',
   DISABLE_TELEMETRY: '1',
   DISABLE_AUTOUPDATER: '1',
   DISABLE_ERROR_REPORTING: '1',
@@ -141,10 +198,35 @@ function safeDir(n) {
 }
 
 // ---- bus SSE ----
-const clients = new Set();
+/** @type {Map<import('node:http').ServerResponse, string>} res → filtre conversation ('' = tout) */
+const clients = new Map();
+
+/**
+ * Contrat d'événements : chaque run a un run_id ; tous ses événements portent
+ * run_id + seq (stampés centralement ici). Consommateurs → rejet déterministe
+ * des événements de runs périmés.
+ * @type {Map<string, { runId: string, seq: number }>} conversation → run live
+ */
+const liveRuns = new Map();
+
+function beginRunContract(conv) {
+  const entry = { runId: crypto.randomUUID(), seq: 0 };
+  liveRuns.set(conv, entry);
+  return entry.runId;
+}
+function endRunContract(conv, runId) {
+  const entry = liveRuns.get(conv);
+  if (entry && entry.runId === runId) liveRuns.delete(conv);
+}
+
 function broadcast(event) {
-  const line = `data: ${JSON.stringify(event)}\n\n`;
-  for (const res of clients) {
+  const conv = event.conversation || '';
+  let out = event;
+  const live = conv ? liveRuns.get(conv) : null;
+  if (live && !out.run_id) out = { ...out, run_id: live.runId, seq: live.seq++ };
+  const line = `data: ${JSON.stringify(out)}\n\n`;
+  for (const [res, filter] of clients) {
+    if (filter && conv && filter !== conv) continue;
     try { res.write(line); } catch { /* client parti */ }
   }
 }
@@ -244,7 +326,8 @@ async function describeImage(absPath) {
 /** Pré-décrit les images jointes et préfixe le message avec leur contenu visuel. */
 async function withVision(name, message, attachments) {
   if (!Array.isArray(attachments) || attachments.length === 0) return message;
-  const cwd = path.join(WS_BASE, safeDir(name));
+  const reg = loadSessions();
+  const cwd = sessionCwd(name, reg.conversations[name]);
   const blocks = [];
   for (const rel of attachments) {
     const abs = path.isAbsolute(rel) ? rel : path.join(cwd, rel);
@@ -294,12 +377,27 @@ function toolResultText(content) {
   return String(content);
 }
 
-function runClaude(name, message, modelId) {
+function sessionCwd(name, entry) {
+  const bound = String(entry?.workspace || entry?.cwd || '').trim();
+  if (bound && fs.existsSync(bound)) return path.resolve(bound);
+  const fallback = path.join(WS_BASE, safeDir(name));
+  fs.mkdirSync(fallback, { recursive: true });
+  return fallback;
+}
+
+function claudeEffortForThinking(mode) {
+  const m = String(mode || 'auto').trim().toLowerCase();
+  if (m === 'off') return 'low';
+  if (m === 'on') return 'high';
+  return 'medium';
+}
+
+function runClaude(name, message, modelId, thinkingMode = 'auto') {
   ensureClaudeRuntimeDirs();
+  const runId = beginRunContract(normalizeName(name));
   const reg = loadSessions();
   const entry = reg.conversations[name];
-  const cwd = path.join(WS_BASE, safeDir(name));
-  fs.mkdirSync(cwd, { recursive: true });
+  const cwd = sessionCwd(name, entry);
 
   const model = resolveModel(name, modelId);
   const args = [
@@ -311,13 +409,15 @@ function runClaude(name, message, modelId) {
   ];
   // Groq free tier rate-limits hard under full Claude Code tool loops.
   // --bare keeps a single completion path so chat actually replies.
-  if (String(model || '').startsWith('groq-') || process.env.CLAUDE_BARE === '1') {
+  const forceBare = process.env.CLAUDE_BARE === '1'
+    || (process.env.CLAUDE_OR_BARE === '1' && String(model || '').startsWith('or-'));
+  if (String(model || '').startsWith('groq-') || forceBare) {
     args.push('--bare');
   }
   if (model) args.push('--model', model);
-  const useBare = String(model || '').startsWith('groq-')
-    || String(model || '').startsWith('or-')
-    || process.env.CLAUDE_BARE === '1';
+  const effort = claudeEffortForThinking(thinkingMode);
+  if (effort) args.push('--effort', effort);
+  const useBare = String(model || '').startsWith('groq-') || forceBare;
   let sessionId;
   // Bare/Groq runs are short completions — resume often breaks ("No conversation found").
   if (!useBare && entry && entry.session_id && entry.started) {
@@ -399,9 +499,10 @@ function runClaude(name, message, modelId) {
       session_id: sessionId,
       composer_id: sessionId,
     });
+    endRunContract(normalizeName(name), runId);
   });
 
-  return sessionId;
+  return { sessionId, runId };
 }
 
 function emitToolStart(name, sessionId, state, toolId, toolName, input) {
@@ -713,18 +814,8 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/models') {
     const orOk = Boolean(OR_KEY && !OR_KEY.includes('your-openrouter'));
-    const models = AVAILABLE_MODELS
-      .filter((m) => !String(m.id || '').startsWith('groq-'))
-      .map((m) => {
-      const needsOr = String(m.id || '').startsWith('or-');
-      const available = !needsOr || (orOk && lastCredits?.ok !== false);
-      let unavailableReason = null;
-      if (needsOr && !orOk) unavailableReason = 'Clé OpenRouter manquante';
-      else if (needsOr && lastCredits && !lastCredits.ok) {
-        unavailableReason = lastCredits.error || 'Crédits OpenRouter insuffisants';
-      }
-      return { ...m, requiresOpenRouter: needsOr, available, unavailableReason };
-    });
+    const creditsOk = lastCredits?.ok !== false;
+    const models = await buildModelCatalog(orOk, creditsOk)();
     return send(res, 200, {
       ok: true,
       models,
@@ -765,10 +856,38 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/conversations') {
     const reg = loadSessions();
     const registered = Object.entries(reg.conversations).map(([name, e]) => ({
-      name, title: name, session_id: e.session_id, model: e.model || null,
-      created_at: e.created_at, last_used_at: e.last_used_at,
+      name,
+      title: name,
+      session_id: e.session_id,
+      model: e.model || null,
+      cwd: e.workspace || e.cwd || null,
+      created_at: e.created_at,
+      last_used_at: e.last_used_at,
     }));
     return send(res, 200, { ok: true, registered });
+  }
+
+  if (p === '/api/conversations/workspace' && req.method === 'POST') {
+    const body = await readBody(req);
+    const name = normalizeName(body.conversation);
+    const workspace = String(body.workspace || '').trim();
+    if (!name) return send(res, 400, { ok: false, error: 'conversation requise' });
+    if (!workspace) return send(res, 400, { ok: false, error: 'workspace requis' });
+    if (!fs.existsSync(workspace)) {
+      return send(res, 400, { ok: false, error: `workspace introuvable: ${workspace}` });
+    }
+    const reg = loadSessions();
+    const entry = reg.conversations[name] || {};
+    const abs = path.resolve(workspace);
+    reg.conversations[name] = {
+      ...entry,
+      workspace: abs,
+      cwd: abs,
+      created_at: entry.created_at || new Date().toISOString(),
+      last_used_at: new Date().toISOString(),
+    };
+    saveSessions(reg);
+    return send(res, 200, { ok: true, conversation: name, workspace: abs, cwd: abs });
   }
 
   if (p === '/api/events') {
@@ -777,9 +896,10 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+    const filter = normalizeName(url.searchParams.get('conversation'));
+    res.write(`data: ${JSON.stringify({ type: 'connected', filter: filter || null })}\n\n`);
     if (lastCredits) res.write(`data: ${JSON.stringify(lastCredits)}\n\n`);
-    clients.add(res);
+    clients.set(res, filter);
     const ping = setInterval(() => { try { res.write(`data: ${JSON.stringify({ type: 'ping', ts: Date.now() })}\n\n`); } catch { /* */ } }, 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(res); });
     return;
@@ -808,10 +928,13 @@ const server = http.createServer(async (req, res) => {
     message = await withVision(name, message, body.attachments);
     const id = `inject-${Date.now()}`;
     try {
-      const sessionId = runClaude(name, message, body.model);
+      const { sessionId, runId } = runClaude(name, message, body.model, body.thinking);
       const model = resolveModel(name, body.model);
-      broadcast({ type: 'inject', ok: true, id, conversation: name, session_id: sessionId, model });
-      return send(res, 200, { ok: true, id, conversation: name, session_id: sessionId, composer_id: sessionId, model });
+      broadcast({ type: 'inject', ok: true, id, conversation: name, session_id: sessionId, run_id: runId, model });
+      return send(res, 200, {
+        ok: true, id, conversation: name, session_id: sessionId, composer_id: sessionId,
+        run_id: runId, model,
+      });
     } catch (err) {
       return send(res, 502, { ok: false, error: String(err), id });
     }

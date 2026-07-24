@@ -1,5 +1,5 @@
 {
-  "model": "minimax-m3",
+  "model": "claude-haiku-4-5-20251001",
   "permissions": {
     "defaultMode": "bypassPermissions",
     "allow": [
@@ -32,13 +32,14 @@
     ]
   },
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:4330",
     "ANTHROPIC_AUTH_TOKEN": "sk-claude-bridge-local",
     "ANTHROPIC_API_KEY": "",
-    "ANTHROPIC_MODEL": "minimax-m3",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-oss-20b",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "minimax-m3",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "minimax-m3",
+    "ANTHROPIC_MODEL": "claude-haiku-4-5-20251001",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5-20251001",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "or-kimi-k3",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "or-kimi-k3",
+    "ANTHROPIC_SMALL_FAST_MODEL": "or-deepseek-v4-flash",
     "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
   }

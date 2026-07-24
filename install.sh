@@ -54,9 +54,15 @@ if [[ ! -x "$ROOT/.venv/bin/litellm" ]]; then
   "$ROOT/.venv/bin/pip" install 'litellm[proxy]'
 fi
 
-if [[ ! -x "$ROOT/node_modules/.bin/claude" ]]; then
-  echo "[install] Installing Claude Code CLI (npm)..."
-  (cd "$ROOT" && npm install)
+OPT_BRIDGE_ROOT="${OPT_BRIDGE_ROOT:-/opt/bridge}"
+if [[ ! -x "${OPT_BRIDGE_ROOT}/claude/bin/claude" ]]; then
+  echo "[install] Installing Claude Code CLI under ${OPT_BRIDGE_ROOT}/claude …"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    bash "$ROOT/../scripts/install-opt-clis.sh"
+  else
+    echo "[install] Run as root: sudo bash $ROOT/../scripts/install-opt-clis.sh" >&2
+    exit 1
+  fi
 fi
 
 chmod +x "$ROOT"/start-*.sh "$ROOT"/bin/*.sh "$ROOT"/scripts/*.sh 2>/dev/null || true
@@ -120,8 +126,8 @@ Next:
   3. Wire a project:
      $ROOT/bin/use-in-project.sh /path/to/your/project
   4. Run Claude Code in that project:
-     cd /path/to/your/project && claude
-     # or: $ROOT/node_modules/.bin/claude
+     cd /path/to/your/project && ${OPT_BRIDGE_ROOT}/claude/bin/claude
+     # headless bridge uses the same binary via CLAUDE_BIN
 
 Models:  /model minimax-m3   /model or-qwen-coder   /model or-kimi-k2.7-code
 Docs:    $ROOT/docs/MODELS.md

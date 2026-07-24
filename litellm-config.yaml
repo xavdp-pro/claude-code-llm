@@ -47,9 +47,18 @@ model_list:
 
   - model_name: claude-3-5-haiku-20241022
     litellm_params:
-      model: ollama_chat/gpt-oss:20b
-      api_base: https://ollama.com
-      api_key: os.environ/OLLAMA_API_KEY
+      model: openrouter/moonshotai/kimi-k3
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: claude-haiku-4-5-20251001
+    litellm_params:
+      model: openrouter/moonshotai/kimi-k3
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: claude-3-5-haiku-latest
+    litellm_params:
+      model: openrouter/moonshotai/kimi-k3
+      api_key: os.environ/OPENROUTER_API_KEY
 
   - model_name: claude-minimax-m3
     litellm_params:
@@ -76,6 +85,16 @@ model_list:
   - model_name: or-deepseek
     litellm_params:
       model: openrouter/tencent/hy3:free
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: or-deepseek-v4-pro
+    litellm_params:
+      model: openrouter/deepseek/deepseek-v4-pro
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: or-deepseek-v4-flash
+    litellm_params:
+      model: openrouter/deepseek/deepseek-v4-flash
       api_key: os.environ/OPENROUTER_API_KEY
 
   - model_name: or-gemini

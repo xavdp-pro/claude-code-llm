@@ -6,12 +6,16 @@ LiteLLM must be running (`./start-litellm.sh`).
 
 | Usage | Command |
 |-------|---------|
+| Best quality (OpenRouter) | `/model or-kimi-k3` |
+| Best value dev (OpenRouter) | `/model or-deepseek-v4-pro` |
+| **Fastest strong** (OpenRouter) | `/model or-deepseek-v4-flash` |
+| Premium coder (OpenRouter) | `/model or-kimi-k2.7-code` |
+| Planning / long horizon | `/model or-glm-5.2` |
+| Haiku (menu Claude Code) | `claude-haiku-4-5-20251001` → **Kimi K3** OpenRouter |
 | Default (Ollama Cloud) | `/model minimax-m3` |
 | Fast (Ollama) | `/model nemotron-30b` |
 | Light (Ollama) | `/model gpt-oss-20b` |
 | Free coder (OpenRouter) | `/model or-qwen-coder` |
-| Premium coder (OpenRouter) | `/model or-kimi-k2.7-code` |
-| Premium (OpenRouter) | `/model or-glm-5.2` |
 
 ## Ollama Cloud (needs `OLLAMA_API_KEY`)
 
@@ -38,13 +42,15 @@ Free models can be rate-limited. Prefer Ollama Cloud for reliable coding.
 
 ## OpenRouter paid (coding)
 
-| Alias | Backend |
-|-------|---------|
-| `or-kimi-k3` | `moonshotai/kimi-k3` |
-| `or-kimi-k2.7-code` | `moonshotai/kimi-k2.7-code` |
-| `or-kimi-k2.6` | `moonshotai/kimi-k2.6` |
-| `or-glm-5.2` | `z-ai/glm-5.2` |
-| `or-glm-4.7-flash` | `z-ai/glm-4.7-flash` |
+| Alias | Backend | Notes |
+|-------|---------|-------|
+| `or-kimi-k3` | `moonshotai/kimi-k3` | Top coding bench |
+| `or-deepseek-v4-pro` | `deepseek/deepseek-v4-pro` | Best value / volume |
+| `or-deepseek-v4-flash` | `deepseek/deepseek-v4-flash` | **Fastest** strong model (~84 tok/s) |
+| `or-kimi-k2.7-code` | `moonshotai/kimi-k2.7-code` | Specialized coder |
+| `or-kimi-k2.6` | `moonshotai/kimi-k2.6` | Agentic |
+| `or-glm-5.2` | `z-ai/glm-5.2` | Planning |
+| `or-glm-4.7-flash` | `z-ai/glm-4.7-flash` | Fast, lighter |
 
 ## Claude-looking aliases
 
@@ -52,7 +58,8 @@ These names look like Anthropic models but route through LiteLLM:
 
 ```text
 /model claude-3-5-sonnet-20241022   # → minimax-m3
-/model claude-3-5-haiku-20241022    # → gpt-oss:20b
+/model claude-3-5-haiku-20241022    # → Kimi K3 (OpenRouter)
+/model claude-haiku-4-5-20251001    # → Kimi K3 (menu Haiku Claude Code)
 /model claude-minimax-m3
 /model claude-or-qwen-coder
 ```
